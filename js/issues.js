@@ -1,5 +1,7 @@
-import { GITHUB_CONFIG, DUPLICATE_THRESHOLD } from './config.js';
-import { $, escapeHtml, debounce, icon, copyText } from './utils.js';
+import {
+  GITHUB_CONFIG, DUPLICATE_THRESHOLD, ANNOUNCE_LABEL, HISTORY_DAYS, MY_NAMES_KEY
+} from './config.js';
+import { $, escapeHtml, debounce, icon, copyText, readLocal } from './utils.js';
 import { state } from './store.js';
 import { fetchIssues, isConfigValid, cacheRemainMs } from './api.js';
 import { setIssueCount } from './tab.js';
@@ -25,6 +27,37 @@ export function parseType(body) {
   const raw = m[1].trim();
   if (raw.indexOf('闪退') !== -1) return '闪退卡死';
   return TYPE_ORDER.indexOf(raw) !== -1 ? raw : '其他';
+}
+
+/* 正文里的「运行环境」：旧报告没写这一栏就归到「未说明」 */
+export function parseEnv(body) {
+  const m = String(body || '').match(/\*\*运行环境\*\*\s*[：:]\s*([^\n]+)/);
+  if (!m) return '未说明';
+  const raw = m[1].trim();
+  const known = ['TurboWarp 网页版', 'TurboWarp 客户端', '手机浏览器', '其他环境'];
+  for (let i = 0; i < known.length; i++) {
+    if (raw.indexOf(known[i]) !== -1) return known[i];
+  }
+  return raw || '未说明';
+}
+
+/* 本地记住的昵称列表：「我提交过的」靠正文里的 **昵称** 字段匹配 */
+export function myNames() {
+  const raw = readLocal(MY_NAMES_KEY);
+  const list = Array.isArray(raw) ? raw : [];
+  return list.filter((n) => typeof n === 'string' && n.trim()).slice(0, 5);
+}
+
+/* Issue 的标签名统一取数组形式，方便判断公告 */
+function labelNames(issue) {
+  return (issue.labels || []).map((l) => (typeof l === 'string' ? l : (l && l.name) || ''));
+}
+
+/* 顶部公告：未解决 + 带「公告」标签的第一条 */
+export function announcementIssue() {
+  return state.allIssues.find((i) =>
+    i.state === 'open' && labelNames(i).some((n) => n === ANNOUNCE_LABEL || n === 'announcement')
+  ) || null;
 }
 
 /* 中文标题通常没有空格，按「字二元组」比较比按词更稳 */
@@ -125,12 +158,13 @@ function scheduleRefreshLabel() {
 /* 换筛选 / 搜索 / 排序时回到第一屏，避免还停在上一次「显示更多」的位置 */
 export function resetPaging() {
   state.renderLimit = 20;
+  state.showHistory = false;
 }
 
 /* ---------- 快捷筛选 ---------- */
 export function setQuickFilter(name) {
   resetPaging();
-  const allowed = ['all', 'open', 'urgent', 'closed'];
+  const allowed = ['all', 'open', 'urgent', 'closed', 'mine'];
   state.quick = allowed.indexOf(name) !== -1 ? name : 'all';
 
   const chips = document.querySelectorAll('#quickChips .chip');
@@ -311,6 +345,68 @@ function truncateNoteHtml() {
     '</div>';
 }
 
+/* 顶部公告条：点一下直接打开那条 Issue */
+function announcementHtml() {
+  const issue = announcementIssue();
+  if (!issue) return '';
+  /* 只要「Bug 描述」那一段，别把后面「问题信息」里的一堆字段塞进横幅 */
+  const brief = String(issue.body || '').split(/###\s*[^\n]*问题信息|###\s*📊/)[0];
+  const plain = brief
+    .replace(/^#+.*$/gm, '')
+    .replace(/[*`>|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^(Bug\s*描述|🐞\s*Bug\s*描述)[:：]?\s*/i, '')
+    .trim()
+    .slice(0, 80);
+  return '<div class="announce-banner" role="button" tabindex="0" data-issue="' + issue.number + '">' +
+    '<span class="announce-icon" aria-hidden="true">📣</span>' +
+    '<span class="announce-text"><strong>' + escapeHtml(issue.title) + '</strong>' +
+      (plain ? '<span class="announce-sub">' + escapeHtml(plain) + '…</span>' : '') +
+    '</span>' +
+    '</div>';
+}
+
+/* 单条报告：主列表和历史折叠区共用一份渲染 */
+function issueItemHtml(issue) {
+  const isOpen = issue.state === 'open';
+  const sev = parseSeverity(issue.body);
+  const date = new Date(issue.created_at).toLocaleDateString('zh-CN');
+  const commentMeta = issue.comments > 0
+    ? '<span><span aria-hidden="true">💬</span> ' + issue.comments + '</span>'
+    : '';
+  const statusText = isOpen ? '未解决' : '已解决';
+
+  return '' +
+    '<li class="issue-item ' + (isOpen ? '' : 'closed') + (sev ? ' sev-' + sev : '') + '"' +
+    ' role="button" tabindex="0"' +
+    ' data-issue="' + issue.number + '"' +
+    ' aria-label="#' + issue.number + ' ' + escapeHtml(issue.title) + '（' + statusText +
+      (sev ? '，严重程度 ' + sev : '') + '）">' +
+      '<span class="issue-status" aria-hidden="true">' + (isOpen ? '🟢' : '⚪') + '</span>' +
+      '<div class="issue-info">' +
+        '<div class="issue-title">' + escapeHtml(issue.title) + '</div>' +
+        '<div class="issue-meta">' +
+          '<span class="issue-number">#' + issue.number + '</span>' +
+          (sev ? '<span class="sev-tag sev-' + sev + '">' + sev + '</span>' : '') +
+          '<span><span aria-hidden="true">📅</span> ' + date + '</span>' +
+          commentMeta +
+        '</div>' +
+      '</div>' +
+    '</li>';
+}
+
+/* 历史报告：已解决超过 30 天的默认收起，避免主列表越来越长 */
+function historyHtml(items) {
+  if (!items.length) return '';
+  const expanded = !!state.showHistory;
+  const button = '<button type="button" class="history-toggle" id="historyToggleBtn" aria-expanded="' +
+    (expanded ? 'true' : 'false') + '">' +
+    (expanded ? '收起历史报告' : '历史报告（' + items.length + ' 条，已收起）') + '</button>';
+  if (!expanded) return '<div class="history-block">' + button + '</div>';
+  return '<div class="history-block">' + button +
+    '<ul class="issues-list history-list">' + items.map(issueItemHtml).join('') + '</ul></div>';
+}
+
 export function renderIssues() {
   const container = $('#issuesContainer');
   const countBadge = $('#issueCount');
@@ -329,6 +425,20 @@ export function renderIssues() {
       const sev = parseSeverity(i.body);
       return sev === '严重' || sev === '致命';
     });
+  }
+
+  /* 按运行环境筛选 */
+  if (state.env) list = list.filter((i) => parseEnv(i.body) === state.env);
+
+  /* 「我的」：正文里「**昵称**：xxx」命中本地记住的昵称 */
+  if (quick === 'mine') {
+    const names = myNames();
+    list = names.length
+      ? list.filter((i) => {
+          const body = String(i.body || '');
+          return names.some((n) => body.indexOf('**昵称**：' + n) !== -1);
+        })
+      : [];
   }
 
   if (keyword) {
@@ -355,56 +465,45 @@ export function renderIssues() {
   // 同步 Tab 徽标（用总数，不受筛选影响）
   setIssueCount(state.allIssues.length);
 
+  /* 已解决超过 HISTORY_DAYS 天的报告单独收起，主列表只留当前问题 */
+  const historyCut = Date.now() - HISTORY_DAYS * 24 * 60 * 60 * 1000;
+  const historyItems = list.filter(
+    (i) => i.state === 'closed' && new Date(i.created_at).getTime() < historyCut
+  );
+  list = list.filter(
+    (i) => !(i.state === 'closed' && new Date(i.created_at).getTime() < historyCut)
+  );
+
   const note = staleNoteHtml() + truncateNoteHtml();
+  const announce = announcementHtml();
 
   if (list.length === 0) {
+    let emptyMsg;
     if (state.allIssues.length === 0 && state.stale) {
-      container.innerHTML = note + '<div class="issues-no-match">🕒 离线缓存里也没有报告，恢复后点「刷新」即可。</div>';
+      emptyMsg = '<div class="issues-no-match">🕒 离线缓存里也没有报告，恢复后点「刷新」即可。</div>';
     } else if (state.allIssues.length === 0) {
-      container.innerHTML = note +
-        '<div class="issues-empty">✨ 还没有人提交过 Bug，快来当第一个吧！' +
+      emptyMsg = '<div class="issues-empty">✨ 还没有人提交过 Bug，快来当第一个吧！' +
         '<div class="empty-actions">' +
           '<button type="button" class="btn btn-ghost btn-sm" id="copyTemplateBtn">' +
             icon('copy') + ' 复制描述模板</button>' +
         '</div></div>';
     } else if (quick === 'urgent') {
-      container.innerHTML = note + '<div class="issues-no-match">✅ 当前没有「严重 / 致命」级别的未处理报告。</div>';
+      emptyMsg = '<div class="issues-no-match">✅ 当前没有「严重 / 致命」级别的未处理报告。</div>';
+    } else if (quick === 'mine') {
+      emptyMsg = '<div class="issues-no-match">🙋 还没认出你提交过的报告：提交过一次后，这里会按昵称自动匹配。</div>';
+    } else if (state.env) {
+      emptyMsg = '<div class="issues-no-match">🖥️ 当前没筛选到「' + escapeHtml(state.env) + '」下的报告。</div>';
     } else {
-      container.innerHTML = note + '<div class="issues-no-match">🔍 没有匹配的报告，试试换个关键词或筛选条件。</div>';
+      emptyMsg = '<div class="issues-no-match">🔍 没有匹配的报告，试试换个关键词或筛选条件。</div>';
     }
+    container.innerHTML = note + announce + emptyMsg + historyHtml(historyItems);
     return;
   }
 
   /* 一次只渲染前 N 条，剩下的用「显示更多」追加，长列表也不卡 */
   const shown = list.slice(0, state.renderLimit);
 
-  const html = shown.map((issue) => {
-    const isOpen = issue.state === 'open';
-    const sev = parseSeverity(issue.body);
-    const date = new Date(issue.created_at).toLocaleDateString('zh-CN');
-    const commentMeta = issue.comments > 0
-      ? '<span><span aria-hidden="true">💬</span> ' + issue.comments + '</span>'
-      : '';
-    const statusText = isOpen ? '未解决' : '已解决';
-
-    return '' +
-      '<li class="issue-item ' + (isOpen ? '' : 'closed') + (sev ? ' sev-' + sev : '') + '"' +
-      ' role="button" tabindex="0"' +
-      ' data-issue="' + issue.number + '"' +
-      ' aria-label="#' + issue.number + ' ' + escapeHtml(issue.title) + '（' + statusText +
-        (sev ? '，严重程度 ' + sev : '') + '）">' +
-        '<span class="issue-status" aria-hidden="true">' + (isOpen ? '🟢' : '⚪') + '</span>' +
-        '<div class="issue-info">' +
-          '<div class="issue-title">' + escapeHtml(issue.title) + '</div>' +
-          '<div class="issue-meta">' +
-            '<span class="issue-number">#' + issue.number + '</span>' +
-            (sev ? '<span class="sev-tag sev-' + sev + '">' + sev + '</span>' : '') +
-            '<span><span aria-hidden="true">📅</span> ' + date + '</span>' +
-            commentMeta +
-          '</div>' +
-        '</div>' +
-      '</li>';
-  }).join('');
+  const html = shown.map(issueItemHtml).join('');
 
   const remain = list.length - shown.length;
   const moreHtml = remain > 0
@@ -412,10 +511,11 @@ export function renderIssues() {
         '显示更多（还剩 ' + remain + ' 条）</button></div>'
     : '';
 
-  container.innerHTML = note + '<ul class="issues-list">' + html + '</ul>' + moreHtml;
+  container.innerHTML = note + announce +
+    '<ul class="issues-list">' + html + '</ul>' + moreHtml + historyHtml(historyItems);
 }
 
-/* 兜底提示里的「重试」与列表的「显示更多」：都用事件委托，避免每次重渲染重新绑定 */
+/* 兜底提示里的「重试」：强制刷新，跳过限流冷却。用委托实现，避免每次重渲染都要重新绑定 */
 if (typeof document !== 'undefined') {
   document.addEventListener('click', (e) => {
     if (!e.target) return;
@@ -426,6 +526,12 @@ if (typeof document !== 'undefined') {
     /* 「显示更多」：每次多放 20 条 */
     if (e.target.id === 'loadMoreBtn') {
       state.renderLimit += 20;
+      renderIssues();
+      return;
+    }
+    /* 展开 / 收起历史报告 */
+    if (e.target.id === 'historyToggleBtn') {
+      state.showHistory = !state.showHistory;
       renderIssues();
     }
   });
