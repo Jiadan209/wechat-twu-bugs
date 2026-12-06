@@ -6,6 +6,7 @@ import { initTabs, activateTab } from './tab.js';
 import * as form from './form.js';
 import * as issues from './issues.js';
 import * as modal from './modal.js';
+import { renderMarkdown } from './markdown.js';
 
 let rateLimitTimer = null;
 
@@ -146,6 +147,8 @@ function clearForm() {
   const hint = $('#duplicateHint');
   hint.classList.remove('active');
   hint.innerHTML = '';
+  $('#titleHealth').textContent = '';
+  $('#previewPanel').hidden = true;
 
   form.updateAllCounters();
   form.discardDraft();
@@ -191,6 +194,32 @@ function bindEvents() {
     syncFilterUrl();
   });
 
+  /* ---- 按运行环境筛选 ---- */
+  $('#envFilter').addEventListener('change', () => {
+    state.env = $('#envFilter').value;
+    issues.resetPaging();
+    issues.renderIssues();
+    syncFilterUrl();
+  });
+
+  /* ---- 提交前预览 ---- */
+  $('#previewBtn').addEventListener('click', () => {
+    const panel = $('#previewPanel');
+    if (!panel.hidden) {
+      panel.hidden = true;
+      return;
+    }
+    const preview = form.getPreview();
+    $('#previewTitle').textContent = preview.title;
+    $('#previewBody').innerHTML = renderMarkdown(preview.body);
+    panel.hidden = false;
+    panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
+
+  $('#previewCloseBtn').addEventListener('click', () => {
+    $('#previewPanel').hidden = true;
+  });
+
   /* ---- 快捷筛选芯片：点一下切换筛选条件 ---- */
   $('#quickChips').addEventListener('click', (e) => {
     const chip = e.target.closest('.chip');
@@ -218,7 +247,10 @@ function bindEvents() {
       form.clearFieldError(el);
       const counter = COUNTER_CONFIG[id];
       if (counter) form.updateCounter(id, counter[0], counter[1]);
-      if (id === 'bugTitle') issues.debouncedDuplicate();
+      if (id === 'bugTitle') {
+        issues.debouncedDuplicate();
+        $('#titleHealth').textContent = form.titleHealth(el.value);
+      }
       $('#draftNotice').classList.remove('active');
       form.saveDraft();
     };
@@ -243,11 +275,22 @@ function bindEvents() {
   /* ---- 列表点击 -> 弹窗 ---- */
   const issuesContainer = $('#issuesContainer');
   issuesContainer.addEventListener('click', (e) => {
+    const banner = e.target.closest('.announce-banner');
+    if (banner) {
+      modal.openIssueModal(Number(banner.dataset.issue));
+      return;
+    }
     const item = e.target.closest('.issue-item');
     if (item) modal.openIssueModal(Number(item.dataset.issue));
   });
   issuesContainer.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+    const banner = e.target.closest ? e.target.closest('.announce-banner') : null;
+    if (banner) {
+      e.preventDefault();
+      modal.openIssueModal(Number(banner.dataset.issue));
+      return;
+    }
     const item = e.target.closest('.issue-item');
     if (!item) return;
     e.preventDefault();
@@ -309,7 +352,7 @@ function bindShortcuts() {
 
     const el = e.target || {};
     const tag = el.tagName || '';
-    const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!el.isContentEditable;
+    const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
 
     if (e.key === '/' && !typing) {
       e.preventDefault();
@@ -347,7 +390,7 @@ function openFromUrl() {
 }
 
 /* ---------- 筛选状态进 URL：?chip=urgent&q=关键词&sort=severity ---------- */
-const CHIPS = ['all', 'open', 'urgent', 'closed'];
+const CHIPS = ['all', 'open', 'urgent', 'closed', 'mine'];
 const SORTS = ['created', 'severity', 'comments', 'updated'];
 
 function readFiltersFromUrl() {
@@ -362,6 +405,12 @@ function readFiltersFromUrl() {
 
   const chip = params.get('chip');
   issues.setQuickFilter(CHIPS.indexOf(chip) !== -1 ? chip : 'all');
+
+  const env = params.get('env');
+  if (env) {
+    state.env = env;
+    $('#envFilter').value = env;
+  }
 }
 
 /* 只在这三个键上改 URL，别碰弹窗留下的 ?issue=N */
@@ -375,6 +424,7 @@ function syncFilterUrl() {
     if (chip !== 'all') url.searchParams.set('chip', chip); else url.searchParams.delete('chip');
     if (q) url.searchParams.set('q', q); else url.searchParams.delete('q');
     if (sort !== 'created') url.searchParams.set('sort', sort); else url.searchParams.delete('sort');
+    if (state.env) url.searchParams.set('env', state.env); else url.searchParams.delete('env');
 
     window.history.replaceState(null, '', url.pathname + (url.search || '') + (url.hash || ''));
   } catch (e) { /* 隐私模式下可能不可用，忽略 */ }
@@ -392,6 +442,46 @@ function showVersionBadge() {
     .catch(() => { /* 拿不到就不显示，不影响页面 */ });
 }
 
+/* ---------- 全局错误兜底：不让用户只看到一片空白 ---------- */
+let errorBannerShown = false;
+
+function showGlobalError(message) {
+  if (errorBannerShown || typeof document === 'undefined' || !document.body) return;
+  errorBannerShown = true;
+
+  const bar = document.createElement('div');
+  bar.className = 'global-error';
+  bar.setAttribute('role', 'alert');
+
+  const text = document.createElement('span');
+  text.textContent = '⚠️ 页面出了点问题' + (message ? '：' + message : '') + '。可以先刷新试试。';
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'global-error-retry';
+  btn.textContent = '刷新';
+  btn.addEventListener('click', () => window.location.reload());
+
+  bar.appendChild(text);
+  bar.appendChild(btn);
+  document.body.insertBefore(bar, document.body.firstChild);
+}
+
+/* 只显示第一条：同一个错误可能连报几十次，没必要刷屏 */
+function installErrorGuard() {
+  window.addEventListener('error', (e) => {
+    const msg = e && e.message ? String(e.message).slice(0, 80) : '';
+    showGlobalError(msg);
+  });
+  window.addEventListener('unhandledrejection', (e) => {
+    const reason = e && e.reason;
+    const msg = reason && reason.message ? String(reason.message).slice(0, 80) : '';
+    showGlobalError(msg);
+  });
+}
+
+installErrorGuard();
+
 /* ---------- 初始化 ---------- */
 function init() {
   bindEvents();
@@ -406,6 +496,11 @@ function init() {
     $('#draftNotice').classList.add('active');
   } else {
     form.restoreNickname();
+    /* 没草稿时按 UA 猜一下运行环境，省一步选择 */
+    const envSelect = $('#env');
+    if (envSelect && (!envSelect.value || envSelect.value === '未说明')) {
+      envSelect.value = form.detectEnv();
+    }
   }
 
   /* 先等列表就位再处理 ?issue=N：这样弹窗能立刻用上缓存里的数据 */
