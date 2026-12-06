@@ -1,5 +1,5 @@
 import {
-  GITHUB_CONFIG, DRAFT_KEY, NICKNAME_KEY, SUBMIT_LIMIT_KEY, SUBMIT_COOLDOWN_MS
+  GITHUB_CONFIG, DRAFT_KEY, NICKNAME_KEY, MY_NAMES_KEY, SUBMIT_LIMIT_KEY, SUBMIT_COOLDOWN_MS
 } from './config.js';
 import { $, readLocal, writeLocal, removeLocal } from './utils.js';
 
@@ -23,7 +23,42 @@ export function setSeverity(value) {
 /* 只记昵称，不记邮箱：邮箱会公开显示，留存在本地反而容易误填 */
 export function rememberNickname() {
   const name = ($('#nickname').value || '').trim();
-  if (name) writeLocal(NICKNAME_KEY, name);
+  if (!name) return;
+  writeLocal(NICKNAME_KEY, name);
+  /* 顺手记一份昵称列表，给「我提交过的」筛选用 */
+  const names = getMyNames();
+  if (names.indexOf(name) === -1) {
+    names.unshift(name);
+    writeLocal(MY_NAMES_KEY, names.slice(0, 5));
+  }
+}
+
+/* 本地记住的所有昵称（最近的在前面） */
+export function getMyNames() {
+  const raw = readLocal(MY_NAMES_KEY);
+  const list = Array.isArray(raw) ? raw : [];
+  const out = list.filter((n) => typeof n === 'string' && n.trim());
+  const last = readLocal(NICKNAME_KEY);
+  if (typeof last === 'string' && last.trim() && out.indexOf(last.trim()) === -1) {
+    out.unshift(last.trim());
+  }
+  return out.slice(0, 5);
+}
+
+/* 首次打开时按 UA 猜一下运行环境，用户仍可以改 */
+export function detectEnv() {
+  const ua = navigator.userAgent || '';
+  if (/Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(ua)) return '手机浏览器';
+  return 'TurboWarp 网页版';
+}
+
+/* 标题体检：太短/太长都不利于别人看懂 */
+export function titleHealth(value) {
+  const v = String(value || '').trim();
+  if (!v) return '';
+  if (v.length < 6) return '标题有点短：建议写清「在哪个界面 / 做了什么 / 出现什么」';
+  if (v.length > 60) return '标题偏长：GitHub 列表里会被截断，建议压到 60 字以内';
+  return '';
 }
 
 export function restoreNickname() {
@@ -203,6 +238,14 @@ export function buildIssueBody() {
   );
 
   return lines.join('\n');
+}
+
+/* 提交前预览：和真正提交的内容用同一份构造函数，避免两套文案 */
+export function getPreview() {
+  return {
+    title: '[Bug] ' + ($('#bugTitle').value || '').trim(),
+    body: buildIssueBody()
+  };
 }
 
 export function buildIssueUrl() {
