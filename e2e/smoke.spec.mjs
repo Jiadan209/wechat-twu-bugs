@@ -24,6 +24,8 @@ test.beforeEach(async ({ page }) => {
     return route.fulfill({ json: Array.from({ length: 28 }, (_, i) => fakeIssue(i + 1)) });
   });
   await page.goto('/index.html');
+  /* 等列表真正渲染出来，避免在慢一点的 CI 上抢跑 */
+  await page.waitForSelector('#issuesContainer .issue-item');
 });
 
 test('页面能打开，列表分页显示「显示更多」', async ({ page }) => {
@@ -36,7 +38,8 @@ test('页面能打开，列表分页显示「显示更多」', async ({ page }) 
 });
 
 test('快捷键 / 聚焦搜索框，↑↓ 移动焦点', async ({ page }) => {
-  await page.locator('body').click();
+  /* 先点标题这种非输入区域，确保焦点不在输入框里（否则 / 会被当成打字） */
+  await page.locator('.issues-header h2').click();
   await page.keyboard.press('/');
   await expect(page.locator('#searchInput')).toBeFocused();
   await page.keyboard.press('Escape');
@@ -74,8 +77,10 @@ test('标题太短会给出体检提示', async ({ page }) => {
   await expect(page.locator('#titleHealth')).toContainText('标题有点短');
 });
 
-test('打开报告弹窗显示「可能相关」', async ({ page }) => {
-  await page.locator('#issuesContainer .issue-item').first().click();
+test('深链 ?issue=N 直接打开报告弹窗', async ({ page }) => {
+  /* 用深链打开弹窗：不依赖列表在视口里的位置，矮屏 CI 上更稳 */
+  await page.goto('/index.html?issue=3');
   await expect(page.locator('#issueModal')).toHaveClass(/active/);
   await expect(page.locator('#modalTitle')).not.toHaveText('加载中…');
+  await expect(page.locator('#modalBody')).toContainText('Bug 描述');
 });
