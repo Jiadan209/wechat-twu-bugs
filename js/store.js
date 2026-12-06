@@ -9,8 +9,12 @@ export const state = {
   cachedAt: 0,
   /* 因限流兜底时，距恢复还剩几分钟 */
   staleMinutes: 0,
-  /* 快捷筛选：all / open / urgent / closed */
+  /* 快捷筛选：all / open / urgent / closed / mine */
   quick: 'all',
+  /* 运行环境筛选：空串表示不限 */
+  env: '',
+  /* 是否展开「历史报告」折叠区 */
+  showHistory: false,
   /* 列表一次渲染多少条，「显示更多」会把它调大 */
   renderLimit: 20,
   lastFocusedElement: null,

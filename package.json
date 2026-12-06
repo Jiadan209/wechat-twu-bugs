@@ -1,6 +1,6 @@
 {
   "name": "wechat-twu-bugs",
-  "version": "2.8.0",
+  "version": "2.9.0",
   "private": true,
   "type": "module",
   "description": "微信twu 聊天作品的 Bug 汇报站（纯静态 + GitHub Issues）",
@@ -8,10 +8,15 @@
     "test": "node --test tests/*.test.mjs",
     "lint:syntax": "node scripts/check-syntax.mjs",
     "lint:html": "node scripts/check-html.mjs",
-    "check": "npm run lint:syntax && npm run lint:html && npm test",
-    "serve": "python3 -m http.server 8000"
+    "check": "npm run lint:syntax && npm run lint:html && npm run lint:links && npm test",
+    "serve": "python3 -m http.server 8000",
+    "lint:links": "node scripts/check-links.mjs",
+    "test:e2e": "playwright test"
   },
   "engines": {
     "node": ">=20"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.0"
   }
 }

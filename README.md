@@ -14,12 +14,21 @@
 - **深链分享**：点开任一报告后地址栏变为 `?issue=N`，把链接发给别人，对方打开就直接落到那条报告
 - **筛选可分享**：筛选、搜索、排序会写进地址栏（`?chip=urgent&q=关键词&sort=severity`），把「筛好的视图」直接发给别人
 - **键盘快捷键**：非输入状态下 `/` 聚焦搜索框、`↑↓` 在报告列表间移动焦点；弹窗内 `Esc` 关闭
+- **只看自己**：本地记住提交时用的昵称，「我提交的」筛选按正文昵称字段自动匹配
+- **顶部公告**：给某条未解决 Issue 打 `公告` 标签，列表顶部出现醒目横幅，点开即跳转——用来广播「已知问题正在修」，减少重复提交
+- **历史折叠**：已解决超过 30 天的报告默认收进「历史报告」，主列表只留当前问题，需要时一键展开
+- **按环境筛选**：搜索栏旁的「运行环境」下拉能单独筛出「手机浏览器」「TurboWarp 网页版」等平台的反馈
+- **提交前预览**：点「预览 Markdown」先看 GitHub 上会渲染成什么样，格式满意再提交
+- **环境自动预填**：按 UA 猜一次运行环境（手机 / 网页版），用户仍可改
+- **标题体检**：标题太短或太长时给一句提示，减少「卡」「坏了」这种别人看不懂的标题
+- **全局错误兜底**：脚本出错时顶部出现红色提示条并给出「刷新」，而不是白屏
+- **404 页面**：路径写错也有站点风格的自定义页面，不会掉进 GitHub 默认空白页
+- **可被搜索**：`robots.txt` + `sitemap.xml` + JSON-LD 结构化数据，搜索引擎能把它当成一个站点收录
 - **常用记忆**：提交过的昵称存在本地，下次自动填回（邮箱不记，避免误公开）
 - **空状态引导**：一条报告都没有时，提供「复制描述模板」，把填空骨架一键复制到剪贴板
 - **版本可见**：页脚读取 `version.json` 显示当前版本号，便于对照问题
 - **相似报告提醒**：输入标题时实时匹配已有报告的标题，避免重复提交
 - **弱网可用**：sessionStorage + ETag 条件请求缓存（304 不计入 GitHub 限流），限流或断网时优先展示旧缓存并标注时间
-- **分享预览**：`og:image` 指向 `assets/og-image.jpg`（1200×630），转发链接时显示站点卡片
 - **手机端**：≤960px 切换 Tab 视图，右下角悬浮「去填写」按钮随时回表单；图标全部为内联 SVG，跨系统显示一致
 
 ## 目录结构
@@ -28,7 +37,8 @@
 index.html                  页面结构、分享元信息、SVG 图标雪碧图
 styles.css                  样式（含深浅色主题）
 favicon.svg                 站点图标
-assets/og-image.jpg         分享卡片（og:image，1200×630）
+404.html                    自定义 404（GitHub Pages 自动使用）
+robots.txt / sitemap.xml    抓取规则与站点地图
 version.json                版本号（给游戏端做版本检测时读取）
 js/
   app.js                    入口：初始化、事件绑定、提交流程编排、快捷键
@@ -41,9 +51,12 @@ js/
   tab.js                    窄屏下的 Tab 切换
   store.js                  跨模块共享的运行时状态（含分页上限）
   utils.js                  DOM/防抖/转义/存储读写/剪贴板/SVG 图标等通用工具
-scripts/                    自检脚本（语法、HTML 结构），CI 使用
+scripts/                    自检脚本（语法、HTML 结构、本地链接），CI 使用
 tests/                      单元测试（node:test）
-.github/workflows/          CI 与自动打标签
+e2e/                        Playwright 冒烟测试
+playwright.config.mjs       E2E 配置（自带本地静态服务器）
+.github/workflows/          CI、E2E 与自动打标签
+.github/dependabot.yml      依赖与 Actions 每周自动升级
 ```
 
 ## 换成自己的仓库
@@ -75,15 +88,19 @@ npm run serve          # 等价于 python3 -m http.server 8000
 ## 检查与测试
 
 ```bash
-npm run check          # 语法 + HTML 结构 + 单元测试，CI 跑的就是这套
+npm run check          # 语法 + HTML 结构 + 本地链接 + 单元测试，CI 跑的就是这套
 npm test               # 只跑单元测试
+npm run test:e2e       # Playwright 冒烟测试（首次需 npm install 与 npx playwright install chromium）
 ```
 
 CI（`.github/workflows/ci.yml`）在每次 push 到 `main` 和每个 PR 上运行，检查项为：
 
 1. `node --check` 逐个检查 `js/*.js` 语法；
 2. `index.html` 的重复 id、必填结构、脚本引用、`app.js` 中用到的 id 是否真实存在；
-3. `markdown.js` 与 `utils.js` 的单元测试。
+3. `index.html` / `404.html` / `README.md` 里引用的本地文件都存在；
+4. `issues.js` / `markdown.js` / `utils.js` 的单元测试。
+
+另一个工作流 `e2e.yml` 在 PR 上跑 Playwright：GitHub API 请求被拦截后返回假数据，因此不受限流影响，覆盖分页、快捷键、搜索计数、我的筛选、提交预览、标题体检、弹窗。
 
 另一个工作流 `auto-label.yml` 在 Issue 被创建或编辑时补打标签：
 
@@ -112,11 +129,11 @@ PR 描述里写清「改了什么 / 为什么 / 怎么验证」，CI 全绿再�
 
 ## 版本
 
-当前版本 `v2.8.0`，记录在 `version.json`。
+当前版本 `v2.9.0`，记录在 `version.json`。
 
 | 版本 | 主要内容 |
 | --- | --- |
-| v2.8.0 | 分享卡片 `assets/og-image.jpg`（1200×630），微信 / 聊天软件转发时显示预览图 |
+| v2.9.0 | 「我提交的」筛选、顶部公告、历史折叠、按环境筛选、提交前预览、环境自动预填、标题体检、全局错误兜底、404 页面、robots / sitemap / JSON-LD、Playwright E2E、Dependabot |
 | v2.7.0 | 列表「显示更多」分页、最近 7 天新增柱图、弹窗「可能相关」推荐、键盘快捷键（/ 搜索、↑↓ 移动） |
 | v2.6.0 | 严重程度排序、筛选计数、昵称记忆、空状态描述模板、页脚版本号、筛选状态进 URL |
 | v2.5.0 | 一条报告都没有时隐藏「问题类型分布」，避免五条空横条占版面 |

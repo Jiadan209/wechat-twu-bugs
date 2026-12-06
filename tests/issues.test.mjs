@@ -29,3 +29,18 @@ test('未知或缺失类型归入「其他」', () => {
   assert.equal(parseType(''), '');
   assert.equal(parseType(null), '');
 });
+
+
+import { parseEnv } from '../js/issues.js';
+
+test('从正文里解析运行环境', () => {
+  assert.equal(parseEnv('- **运行环境**：手机浏览器'), '手机浏览器');
+  assert.equal(parseEnv('- **运行环境**：TurboWarp 网页版\n- **严重程度**：一般'), 'TurboWarp 网页版');
+  assert.equal(parseEnv('- **运行环境** ： TurboWarp 客户端'), 'TurboWarp 客户端');
+});
+
+test('缺失或未知环境归入未说明/原样返回', () => {
+  assert.equal(parseEnv(''), '未说明');
+  assert.equal(parseEnv(null), '未说明');
+  assert.equal(parseEnv('- **运行环境**：学校电脑'), '学校电脑');
+});

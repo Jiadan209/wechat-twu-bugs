@@ -14,6 +14,12 @@ export const DUPLICATE_THRESHOLD = 0.6;
 
 export const DRAFT_KEY = 'wechat_twu_bug_draft';
 export const NICKNAME_KEY = 'wechat_twu_last_nickname';
+/* 提交过的昵称列表：用来认出"我提交过的报告"（正文里的 **昵称** 字段） */
+export const MY_NAMES_KEY = 'wechat_twu_my_nicknames';
+/* 带这个标签的未解决 Issue 会在列表顶部显示成公告 */
+export const ANNOUNCE_LABEL = '公告';
+/* 已解决超过这么多天的报告默认折叠进「历史」 */
+export const HISTORY_DAYS = 30;
 export const SUBMIT_LIMIT_KEY = 'wechat_twu_last_submit';
 export const SUBMIT_COOLDOWN_MS = 3 * 60 * 1000;
 

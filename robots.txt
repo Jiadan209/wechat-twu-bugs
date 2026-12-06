@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+# 站点入口与报告列表都可以抓；GitHub Issues 页面由 GitHub 自己管理
+Sitemap: https://jiadan209.github.io/wechat-twu-bugs/sitemap.xml
