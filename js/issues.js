@@ -1,7 +1,7 @@
 import {
   GITHUB_CONFIG, DUPLICATE_THRESHOLD, ANNOUNCE_LABEL, HISTORY_DAYS, MY_NAMES_KEY
 } from './config.js';
-import { $, escapeHtml, debounce, icon, copyText, readLocal, safeExternalUrl } from './utils.js';
+import { $, escapeHtml, debounce, icon, copyText, readLocal } from './utils.js';
 import { state } from './store.js';
 import { fetchIssues, isConfigValid, cacheRemainMs } from './api.js';
 import { setIssueCount } from './tab.js';
