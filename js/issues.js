@@ -1,7 +1,7 @@
 import {
   GITHUB_CONFIG, DUPLICATE_THRESHOLD, ANNOUNCE_LABEL, HISTORY_DAYS, MY_NAMES_KEY
 } from './config.js';
-import { $, escapeHtml, debounce, icon, copyText, readLocal } from './utils.js';
+import { $, escapeHtml, debounce, icon, copyText, readLocal, safeExternalUrl } from './utils.js';
 import { state } from './store.js';
 import { fetchIssues, isConfigValid, cacheRemainMs } from './api.js';
 import { setIssueCount } from './tab.js';
@@ -11,6 +11,7 @@ let loadVersion = 0;
 
 const SEVERITY_ORDER = ['轻微', '一般', '严重', '致命'];
 const TYPE_ORDER = ['界面显示', '功能异常', '闪退卡死', '性能问题', '其他'];
+const KNOWN_ENVS = ['TurboWarp 网页版', 'TurboWarp 客户端', '手机浏览器', '其他环境'];
 
 /* 从 Issue 正文里解析出「严重程度」，旧数据没有这一段就返回空串 */
 export function parseSeverity(body) {
@@ -34,11 +35,26 @@ export function parseEnv(body) {
   const m = String(body || '').match(/\*\*运行环境\*\*\s*[：:]\s*([^\n]+)/);
   if (!m) return '未说明';
   const raw = m[1].trim();
-  const known = ['TurboWarp 网页版', 'TurboWarp 客户端', '手机浏览器', '其他环境'];
-  for (let i = 0; i < known.length; i++) {
-    if (raw.indexOf(known[i]) !== -1) return known[i];
+  for (let i = 0; i < KNOWN_ENVS.length; i++) {
+    if (raw.indexOf(KNOWN_ENVS[i]) !== -1) return KNOWN_ENVS[i];
   }
   return raw || '未说明';
+}
+
+/*
+ * 解析结果缓存：同一条 Issue 在列表、统计、排序、相似匹配里会被反复解析，
+ * 把 severity / type / env 算一次挂到对象上，避免重复跑正则。
+ * 数据来自缓存或新请求，对象引用不变，缓存随 allIssues 一起替换。
+ */
+function annotate(issue) {
+  if (!issue || issue.__meta) return issue;
+  const body = issue.body || '';
+  issue.__meta = {
+    severity: parseSeverity(body),
+    type: parseType(body),
+    env: parseEnv(body)
+  };
+  return issue;
 }
 
 /* 本地记住的昵称列表：「我提交过的」靠正文里的 **昵称** 字段匹配 */
@@ -197,7 +213,9 @@ export async function loadIssues(options) {
   try {
     const result = await fetchIssues({ force });
     if (myVersion !== loadVersion) return;          // 有更新的请求在途，丢弃本次结果
-    state.allIssues = result.data.filter((item) => !item.pull_request);
+    state.allIssues = result.data
+      .filter((item) => !item.pull_request)
+      .map(annotate);
     state.truncated = !!result.truncated;
     state.stale = !!result.stale;
     state.cachedAt = result.cachedAt || 0;
@@ -253,29 +271,34 @@ function renderWeekTrend(list) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
 
+  /* 一次遍历把 7 天分桶，避免每天都 filter 全量列表 */
+  const buckets = new Array(7).fill(0);
   const days = [];
   for (let i = 6; i >= 0; i--) {
     const start = new Date(today.getTime() - i * DAY_MS);
-    const end = new Date(start.getTime() + DAY_MS);
-    const count = list.filter((issue) => {
-      const created = new Date(issue.created_at);
-      return created >= start && created < end;
-    }).length;
-    days.push({ start: start, count: count });
+    days.push({ start: start });
   }
+  list.forEach((issue) => {
+    const created = new Date(issue.created_at);
+    for (let i = 0; i < 7; i++) {
+      const start = days[i].start.getTime();
+      if (created >= start && created < start + DAY_MS) { buckets[i]++; break; }
+    }
+  });
 
-  const total = days.reduce((sum, d) => sum + d.count, 0);
-  const max = Math.max.apply(null, days.map((d) => d.count).concat([1]));
+  const total = buckets.reduce((sum, n) => sum + n, 0);
+  const max = Math.max.apply(null, buckets.concat([1]));
 
   box.innerHTML =
     '<div class="trend-title">最近 7 天新增（共 ' + total + ' 条）</div>' +
     '<div class="trend-bars">' +
-    days.map((d) => {
-      const h = d.count ? Math.max(Math.round((d.count / max) * 100), 12) : 2;
+    days.map((d, idx) => {
+      const count = buckets[idx];
+      const h = count ? Math.max(Math.round((count / max) * 100), 12) : 2;
       return '<div class="trend-col" title="' +
-        (d.start.getMonth() + 1) + '/' + d.start.getDate() + ' 新增 ' + d.count + ' 条">' +
-        '<span class="trend-num">' + (d.count || '') + '</span>' +
-        '<div class="trend-bar' + (d.count ? '' : ' is-empty') + '" style="height:' + h + '%"></div>' +
+        (d.start.getMonth() + 1) + '/' + d.start.getDate() + ' 新增 ' + count + ' 条">' +
+        '<span class="trend-num">' + (count || '') + '</span>' +
+        '<div class="trend-bar' + (count ? '' : ' is-empty') + '" style="height:' + h + '%"></div>' +
         '<span class="trend-day">' + (d.start.getMonth() + 1) + '/' + d.start.getDate() + '</span>' +
         '</div>';
     }).join('') +
@@ -298,7 +321,7 @@ function renderTypeBreakdown(list) {
   const counts = {};
   TYPE_ORDER.forEach((t) => { counts[t] = 0; });
   list.forEach((issue) => {
-    const t = parseType(issue.body);
+    const t = issue.__meta ? issue.__meta.type : parseType(issue.body);
     if (t) counts[t] = (counts[t] || 0) + 1;
   });
 
@@ -321,7 +344,7 @@ function renderTypeBreakdown(list) {
 /* ---------- 列表渲染 ---------- */
 /* 严重程度越大越靠前；正文里没写严重程度的排到最后 */
 function severityRank(issue) {
-  const sev = parseSeverity(issue.body);
+  const sev = issue.__meta ? issue.__meta.severity : parseSeverity(issue.body);
   const idx = SEVERITY_ORDER.indexOf(sev);
   return idx === -1 ? SEVERITY_ORDER.length : (SEVERITY_ORDER.length - 1 - idx);
 }
@@ -369,7 +392,7 @@ function announcementHtml() {
 /* 单条报告：主列表和历史折叠区共用一份渲染 */
 function issueItemHtml(issue) {
   const isOpen = issue.state === 'open';
-  const sev = parseSeverity(issue.body);
+  const sev = issue.__meta ? issue.__meta.severity : parseSeverity(issue.body);
   const date = new Date(issue.created_at).toLocaleDateString('zh-CN');
   const commentMeta = issue.comments > 0
     ? '<span><span aria-hidden="true">💬</span> ' + issue.comments + '</span>'
@@ -422,13 +445,16 @@ export function renderIssues() {
     /* 「紧急」= 未解决 且 严重程度为 严重/致命 */
     list = list.filter((i) => {
       if (i.state !== 'open') return false;
-      const sev = parseSeverity(i.body);
+      const sev = i.__meta ? i.__meta.severity : parseSeverity(i.body);
       return sev === '严重' || sev === '致命';
     });
   }
 
   /* 按运行环境筛选 */
-  if (state.env) list = list.filter((i) => parseEnv(i.body) === state.env);
+  if (state.env) list = list.filter((i) => {
+    const env = i.__meta ? i.__meta.env : parseEnv(i.body);
+    return env === state.env;
+  });
 
   /* 「我的」：正文里「**昵称**：xxx」命中本地记住的昵称 */
   if (quick === 'mine') {
