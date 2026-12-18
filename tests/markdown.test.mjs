@@ -22,6 +22,25 @@ test('只把 https 链接变成 <a>，javascript 协议被拒绝', () => {
   assert.equal(bad.includes('<a '), false);
 });
 
+test('data: 与其它危险协议同样被拒绝', () => {
+  const data = renderMarkdown('[x](data:text/html,<script>alert(1)</script>)');
+  assert.equal(data.includes('<a '), false);
+  assert.equal(data.includes('data:'), true); // 原文作为文本保留，不生成链接
+});
+
+test('链接 URL 中的双引号被转义成 &quot;，无法闭合属性', () => {
+  // 原始 URL 里带裸双引号：转义后必须是 &quot;，不能出现可闭合属性的裸引号
+  const html = renderMarkdown('[x](https://example.com/a?b="onmouseover="alert(1))');
+  assert.equal(html.includes('onmouseover="'), false);
+  assert.match(html, /&quot;onmouseover=&quot;/);
+});
+
+test('危险协议的 URL 不生成链接，原文作为文本保留', () => {
+  const html = renderMarkdown('[x](javascript:alert(1))');
+  assert.equal(html.includes('<a '), false);
+  assert.equal(html.includes('javascript:alert(1)'), true);
+});
+
 test('标题、粗体、行内代码', () => {
   assert.equal(renderMarkdown('## 标题').includes('<h2>标题</h2>'), true);
   assert.equal(renderMarkdown('这是 **重点**').includes('<strong>重点</strong>'), true);
