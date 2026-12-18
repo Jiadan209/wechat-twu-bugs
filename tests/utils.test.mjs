@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { escapeHtml, debounce, readLocal, readSession } from '../js/utils.js';
+import { escapeHtml, safeExternalUrl, debounce, readLocal, readSession } from '../js/utils.js';
 
 test('escapeHtml 覆盖五个敏感字符', () => {
   assert.equal(
@@ -13,6 +13,15 @@ test('escapeHtml 对 null / undefined 返回空串', () => {
   assert.equal(escapeHtml(null), '');
   assert.equal(escapeHtml(undefined), '');
   assert.equal(escapeHtml(0), '0');
+});
+
+test('safeExternalUrl 只放行 http/https', () => {
+  assert.equal(safeExternalUrl('https://example.com/a'), 'https://example.com/a');
+  assert.equal(safeExternalUrl('http://example.com/'), 'http://example.com/');
+  assert.equal(safeExternalUrl('javascript:alert(1)'), '');
+  assert.equal(safeExternalUrl('data:text/html,<x>'), '');
+  assert.equal(safeExternalUrl(''), '');
+  assert.equal(safeExternalUrl(null), '');
 });
 
 test('debounce 连续调用只执行一次', async () => {
