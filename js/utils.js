@@ -1,4 +1,4 @@
-/* 通用工具：DOM 选择、防抖、转义、存储读写 */
+/* 通用工具：DOM 选择、防抖、转义、存储读写、URL 校验 */
 export const $ = (sel, root) => (root || document).querySelector(sel);
 
 export function debounce(fn, wait) {
@@ -19,6 +19,13 @@ export function escapeHtml(unsafe) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
+}
+
+/* 只放行 http/https 链接；用于 Issue 外链、头像等可能落到 href/src 的字段 */
+export function safeExternalUrl(raw) {
+  const url = String(raw == null ? '' : raw).trim();
+  if (!/^https?:\/\/[^\s<>"']+$/i.test(url)) return '';
+  return url;
 }
 
 export function readSession(key) {
