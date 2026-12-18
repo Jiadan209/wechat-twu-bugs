@@ -33,3 +33,6 @@ export const CACHE_TTL = 15 * 60 * 1000;
 
 /* 限流/断网时的兜底上限：一天内的旧数据仍可展示，只是标注"可能不是最新" */
 export const STALE_MAX_AGE = 24 * 60 * 60 * 1000;
+
+/* 标题最大长度：GitHub Issue 标题过长会被截断，这里在提交前做一次兜底截断 */
+export const ISSUE_TITLE_MAX_LENGTH = 80;

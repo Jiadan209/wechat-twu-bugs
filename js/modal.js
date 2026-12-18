@@ -1,5 +1,5 @@
 import { GITHUB_CONFIG } from './config.js';
-import { $, escapeHtml, copyText } from './utils.js';
+import { $, escapeHtml, copyText, safeExternalUrl } from './utils.js';
 import { state } from './store.js';
 import { renderMarkdown } from './markdown.js';
 import { similarIssues } from './issues.js';
@@ -177,7 +177,8 @@ function renderModalContent(issue) {
     : '<p class="muted">(无描述)</p>';
 
   const ghLink = $('#modalGithubLink');
-  ghLink.href = issue.html_url ||
+  const safeUrl = safeExternalUrl(issue.html_url);
+  ghLink.href = safeUrl ||
     ('https://github.com/' + GITHUB_CONFIG.owner + '/' + GITHUB_CONFIG.repo + '/issues/' + issue.number);
 
   /* 可能相关的报告：复用相似度算法，直接在弹窗里给跳转入口 */
@@ -203,8 +204,9 @@ if (typeof document !== 'undefined') {
 
 function renderComment(c) {
   const user = c.user || {};
-  const avatar = user.avatar_url
-    ? '<img class="comment-avatar" src="' + escapeHtml(user.avatar_url) + '" alt="" width="28" height="28" loading="lazy">'
+  const avatarUrl = safeExternalUrl(user.avatar_url);
+  const avatar = avatarUrl
+    ? '<img class="comment-avatar" src="' + escapeHtml(avatarUrl) + '" alt="" width="28" height="28" loading="lazy">'
     : '<span class="comment-avatar" aria-hidden="true"></span>';
 
   return '' +

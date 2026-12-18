@@ -1,5 +1,6 @@
 import {
-  GITHUB_CONFIG, DRAFT_KEY, NICKNAME_KEY, MY_NAMES_KEY, SUBMIT_LIMIT_KEY, SUBMIT_COOLDOWN_MS
+  GITHUB_CONFIG, DRAFT_KEY, NICKNAME_KEY, MY_NAMES_KEY, SUBMIT_LIMIT_KEY,
+  SUBMIT_COOLDOWN_MS, ISSUE_TITLE_MAX_LENGTH
 } from './config.js';
 import { $, readLocal, writeLocal, removeLocal } from './utils.js';
 
@@ -249,7 +250,7 @@ export function getPreview() {
 }
 
 export function buildIssueUrl() {
-  const title = $('#bugTitle').value.trim();
+  const title = ($('#bugTitle').value || '').trim().slice(0, ISSUE_TITLE_MAX_LENGTH);
   const body = buildIssueBody();
   const base = 'https://github.com/' + GITHUB_CONFIG.owner + '/' + GITHUB_CONFIG.repo + '/issues/new';
   const params = new URLSearchParams({
