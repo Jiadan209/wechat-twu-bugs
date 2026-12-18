@@ -13,7 +13,7 @@ jobs:
     steps:
       # 站点提交走的是 GitHub 的新建页，URL 里预填的 labels 对无权限访客不生效，
       # 所以这里在 Issue 打开/编辑时补打标签，并按正文里的「严重程度」打一个带颜色的标签。
-      - uses: actions/github-script@v7
+      - uses: actions/github-script@v9
         with:
           script: |
             const owner = context.repo.owner;
