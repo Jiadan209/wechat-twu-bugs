@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   check:
-    name: 语法 / 结构 / 单元测试
+    name: 语法 / 结构 / 链接 / 单元测试
     runs-on: ubuntu-latest
     steps:
       - name: 检出代码
@@ -26,6 +26,9 @@ jobs:
 
       - name: HTML 结构检查
         run: npm run lint:html
+
+      - name: 本地链接检查
+        run: npm run lint:links
 
       - name: 单元测试
         run: npm test
